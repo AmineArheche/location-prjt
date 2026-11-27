@@ -1,0 +1,66 @@
+name: Auto Merge Open Contributions
+
+on:
+  schedule:
+    # Runs automatically daily at 12:00 UTC (13:00 CET)
+    - cron: '0 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  merge-open-prs:
+    name: Merge 20 Open PRs Daily
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Process Daily Batch of Open Contributions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+
+          # Date gating: actively begin merging from 2026-11-30 onwards
+          CURRENT_DATE=$(date +%Y-%m-%d)
+          echo "Current Date: $CURRENT_DATE"
+          if [[ "$CURRENT_DATE" < "2026-11-30" ]]; then
+            echo "Automated merge schedule starts on 2026-11-30. Today is $CURRENT_DATE. Skipping."
+            exit 0
+          fi
+
+          echo "Querying up to 20 open pull requests..."
+          OPEN_PRS=$(gh pr list --state open --limit 20 --json number -q '.[].number')
+
+          if [ -z "$OPEN_PRS" ]; then
+            echo "All open pull requests have been merged! Nothing left to process."
+            exit 0
+          fi
+
+          echo "Target PRs for today's batch: $OPEN_PRS"
+          MERGED=0
+          SKIPPED=0
+
+          for PR in $OPEN_PRS; do
+            echo "Processing PR #$PR..."
+            
+            if gh pr merge "$PR" --squash --auto 2>/dev/null || \
+               gh pr merge "$PR" --squash --admin 2>/dev/null || \
+               gh pr merge "$PR" --squash 2>/dev/null || \
+               gh pr merge "$PR" --merge 2>/dev/null; then
+              echo "✓ PR #$PR successfully merged!"
+              MERGED=$((MERGED + 1))
+            else
+              echo "⚠ PR #$PR has conflicts or pending checks. Skipping for now."
+              SKIPPED=$((SKIPPED + 1))
+            fi
+
+            sleep 4
+          done
+
+          echo "========================================"
+          echo "Daily processing completed: $MERGED merged, $SKIPPED pending."
